@@ -1,0 +1,12 @@
+{
+  "name": "IoT Dashboard",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": { "label": "Dashboard", "onAutoForward": "openBrowser" }
+  },
+  "postCreateCommand": "npm install",
+  "postStartCommand": "nohup npm start > server.log 2>&1 &"
+}
