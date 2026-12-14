@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IoT Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --text:#1a1a1a; --muted:#666; --line:#e2e4e8; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#15171a; --card:#1f2226; --text:#eee; --muted:#9aa3ad; --line:#33373d; }
+  }
+  body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 16px; }
+  .wrap { max-width: 1000px; margin: auto; }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .grid .card { margin-bottom: 0; }
+  .label, .sub { color: var(--muted); font-size: .85rem; }
+  .val { font-size: 2rem; font-weight: 700; }
+  h1 { font-size: 1.4rem; } h2 { margin: 24px 0 10px; font-size: 1.15rem; }
+  button { font-size: 1rem; padding: 8px 20px; border-radius: 8px; border: 1px solid var(--line);
+           background: var(--card); color: var(--text); cursor: pointer; margin-right: 6px; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  canvas { max-height: 320px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Giám sát DHT11 & LED MAX7219</h1>
+  <div class="label"><span id="online">...</span> · Cập nhật: <span id="updated">--</span></div>
+
+  <h2>Hiện tại</h2>
+  <div class="grid">
+    <div class="card"><div class="label">🌡️ Nhiệt độ</div><div class="val"><span id="temp">--</span> °C</div></div>
+    <div class="card"><div class="label">💧 Độ ẩm</div><div class="val"><span id="hum">--</span> %</div></div>
+    <div class="card">
+      <div class="label">LED MAX7219</div>
+      <div class="val" id="led" style="font-size:1.3rem;margin-bottom:8px">--</div>
+      <button onclick="setLed(1)">BẬT</button><button onclick="setLed(0)">TẮT</button>
+    </div>
+  </div>
+
+  <h2>Báo cáo thống kê 7 ngày</h2>
+  <div class="grid" id="summary"></div>
+
+  <div class="card" style="margin-top:12px"><div class="label">Trung bình theo giờ</div><canvas id="hourly"></canvas></div>
+  <div class="card"><div class="label">Trung bình theo ngày</div><canvas id="daily"></canvas></div>
+  <div class="card scroll">
+    <table>
+      <thead><tr><th>Ngày</th><th>Nhiệt độ TB</th><th>Min</th><th>Max</th><th>Độ ẩm TB</th><th>Số mẫu</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  Chart.defaults.color = getComputedStyle(document.body).color;
+  Chart.defaults.borderColor = "rgba(128,128,128,.25)";
+
+  async function api(path, opt) {
+    const r = await fetch(path, opt);
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+    return r.json();
+  }
+
+  async function loadLatest() {
+    try {
+      const d = await api("/api/latest");
+      $("online").textContent = d.online ? "🟢 Thiết bị online" : "🔴 Thiết bị offline";
+      if (d.reading) {
+        $("temp").textContent = d.reading.temp.toFixed(1);
+        $("hum").textContent = d.reading.hum.toFixed(1);
+        $("led").textContent = d.reading.led ? "ĐANG BẬT" : "ĐANG TẮT";
+        $("updated").textContent = new Date(d.reading.ts).toLocaleString("vi-VN");
+      }
+    } catch (e) { console.error(e); }
+  }
+
+  async function setLed(state) {
+    try {
+      await api("/api/led", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state }) });
+      $("led").textContent = state ? "ĐANG BẬT" : "ĐANG TẮT";
+    } catch (e) { alert("Không gửi được lệnh: " + e.message); }
+  }
+
+  let hourlyChart, dailyChart;
+
+  function makeCharts() {
+    hourlyChart = new Chart($("hourly"), {
+      type: "line",
+      data: { labels: [], datasets: [
+        { label: "Nhiệt độ (°C)", data: [], borderColor: "#e5484d", pointRadius: 0, tension: .3, yAxisID: "y" },
+        { label: "Độ ẩm (%)", data: [], borderColor: "#3b82f6", pointRadius: 0, tension: .3, yAxisID: "y1" },
+      ]},
+      options: { responsive: true, interaction: { mode: "index", intersect: false },
+        scales: { y: { position: "left" }, y1: { position: "right", grid: { drawOnChartArea: false } },
+                  x: { ticks: { maxTicksLimit: 8 } } } },
+    });
+    dailyChart = new Chart($("daily"), {
+      type: "bar",
+      data: { labels: [], datasets: [
+        { label: "Nhiệt độ TB (°C)", data: [], backgroundColor: "#e5484d" },
+        { label: "Độ ẩm TB (%)", data: [], backgroundColor: "#3b82f6" },
+      ]},
+      options: { responsive: true, scales: { y: { beginAtZero: true } } },
+    });
+  }
+
+  async function loadReport() {
+    try {
+      const r = await api("/api/report?days=7");
+      const s = r.summary;
+      if (!s.samples) {
+        $("summary").innerHTML = '<div class="card">Chưa có dữ liệu trong 7 ngày qua.</div>';
+        return;
+      }
+      const items = [
+        ["Số mẫu", s.samples, "trong 7 ngày"],
+        ["Nhiệt độ TB", s.temp_avg + " °C", `min ${s.temp_min} · max ${s.temp_max}`],
+        ["Độ ẩm TB", s.hum_avg + " %", `min ${s.hum_min} · max ${s.hum_max}`],
+        ["Nóng nhất", r.peak ? r.peak.temp + " °C" : "--", r.peak ? "lúc " + r.peak.at : ""],
+        ["LED bật", s.led_on_pct + " %", "tỷ lệ thời gian"],
+      ];
+      $("summary").innerHTML = items.map(([l, v, sub]) =>
+        `<div class="card"><div class="label">${l}</div><div class="val" style="font-size:1.5rem">${v}</div><div class="sub">${sub}</div></div>`).join("");
+
+      hourlyChart.data.labels = r.hourly.map((x) => x.label);
+      hourlyChart.data.datasets[0].data = r.hourly.map((x) => x.temp);
+      hourlyChart.data.datasets[1].data = r.hourly.map((x) => x.hum);
+      hourlyChart.update();
+
+      dailyChart.data.labels = r.daily.map((x) => x.day);
+      dailyChart.data.datasets[0].data = r.daily.map((x) => x.temp_avg);
+      dailyChart.data.datasets[1].data = r.daily.map((x) => x.hum_avg);
+      dailyChart.update();
+
+      $("rows").innerHTML = r.daily.map((x) =>
+        `<tr><td>${x.day}</td><td>${x.temp_avg} °C</td><td>${x.temp_min}</td><td>${x.temp_max}</td><td>${x.hum_avg} %</td><td>${x.samples}</td></tr>`).join("");
+    } catch (e) { console.error(e); }
+  }
+
+  makeCharts();
+  loadLatest(); loadReport();
+  setInterval(loadLatest, 10000);
+  setInterval(loadReport, 60000);
+</script>
+</body>
+</html>
